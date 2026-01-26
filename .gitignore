@@ -1,0 +1,14 @@
+*.swp
+*.swo
+*~
+
+test_results/
+.tests/
+*.log
+
+.DS_Store
+
+.luarc.json
+.vim/
+
+*.tmp
