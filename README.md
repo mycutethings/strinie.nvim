@@ -84,7 +84,7 @@ phantom.nvim provides no default keymaps. Example setup:
 ```lua
 local phantom = require("phantom.api")
 local picker = require("phantom.picker")
-local prefix = "<leader>h"
+local prefix = "<leader>p"
 
 vim.keymap.set("n", prefix .. "a", phantom.annotate, { desc = "Annotate" })
 vim.keymap.set("n", prefix .. "d", phantom.delete, { desc = "Delete bookmark" })
