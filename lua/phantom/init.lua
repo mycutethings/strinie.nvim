@@ -152,7 +152,6 @@ local M = {}
 
 local config = require("phantom.config")
 
--- Track initialization state
 ---@type boolean
 local _initialized = false
 
@@ -178,8 +177,19 @@ function M._setup_restoration_autocmd()
 		desc = "Restore bookmark visuals when buffers are opened",
 	})
 
-	-- Clean up restoration tracking when buffers are deleted
-	vim.api.nvim_create_autocmd("BufDelete", {
+	-- also restore on BufEnter in case buffer was unloaded and reloaded
+	-- without triggering BufReadPost (e.g., :bd then :e same file)
+	vim.api.nvim_create_autocmd("BufEnter", {
+		group = augroup,
+		callback = function(args)
+			M._ensure_initialized()
+			require("phantom.api").restore_buffer_bookmarks(args.buf)
+		end,
+		desc = "Restore bookmark visuals when entering buffer",
+	})
+
+	-- clean up tracking when buffer is unloaded (extmarks are destroyed)
+	vim.api.nvim_create_autocmd({ "BufUnload", "BufDelete" }, {
 		group = augroup,
 		callback = function(args)
 			require("phantom.api").cleanup_buffer_tracking(args.buf)
@@ -197,10 +207,7 @@ function M._setup_restoration_autocmd()
 	end
 end
 
--- Check if any bookmarks exist
--- This prevents unnecessary writes when there are no bookmarks
 local function has_bookmarks()
-	-- Use the API's has_bookmarks function which handles loading state properly
 	local api = require("phantom.api")
 	return api.has_bookmarks()
 end
@@ -216,16 +223,11 @@ local function save_all_bookmarks()
 	end
 end
 
--- Debounce timer for saving bookmarks after text changes
 local save_timer = assert(vim.uv.new_timer())
-local SAVE_DEBOUNCE_DELAY = 500 -- milliseconds
+local SAVE_DEBOUNCE_DELAY = 500
 
--- Debounced save function for text change events
 local function debounced_save()
-	-- Stop the timer if it's running (safe to call even if not running)
 	save_timer:stop()
-
-	-- Restart the timer
 	save_timer:start(
 		SAVE_DEBOUNCE_DELAY,
 		0,
@@ -239,7 +241,6 @@ end
 function M.setup_autocmds()
 	local augroup = vim.api.nvim_create_augroup("phantom_autosave", { clear = true })
 
-	-- Save bookmarks when buffer is hidden
 	vim.api.nvim_create_autocmd("BufHidden", {
 		group = augroup,
 		pattern = "*",
@@ -249,21 +250,17 @@ function M.setup_autocmds()
 		desc = "Auto-save bookmarks when buffer is hidden",
 	})
 
-	-- Save all bookmarks before Vim exits
 	vim.api.nvim_create_autocmd("VimLeavePre", {
 		group = augroup,
 		pattern = "*",
 		callback = function()
-			-- Stop any pending debounce timer
 			save_timer:stop()
-
 			save_all_bookmarks()
 		end,
 		desc = "Auto-save all bookmarks before Vim exits",
 	})
 
-	-- Save bookmarks after text changes (debounced)
-	-- This handles bookmark line updates when text is edited
+	-- debounced save keeps bookmark lines in sync with edits
 	vim.api.nvim_create_autocmd({ "TextChanged", "TextChangedI" }, {
 		group = augroup,
 		pattern = "*",
@@ -274,31 +271,12 @@ function M.setup_autocmds()
 	})
 end
 
---- Setup function for phantom.nvim.
----
---- Initializes the plugin with user configuration. This is optional -
---- phantom.nvim works with zero configuration using sensible defaults.
----
----@param opts? PhantomConfig Optional configuration table. See |PhantomConfig|.
----
----@usage >lua
----   -- Use defaults (no setup required)
----   require('phantom.api').annotate()
----
----   -- Or customize with setup
----   require('phantom').setup({
----     sign = '',
----     sign_hl = 'DiagnosticInfo',
----     virt_text_hl = 'Comment',
----   })
---- <
+---@param opts? PhantomConfig
 function M.setup(opts)
 	config.setup(opts)
 
-	-- Setup custom data directory if provided (deferred until first use)
 	local user_config = config.get()
 	if user_config.data_dir then
-		-- Store for later use, don't load persistence module yet
 		vim.schedule(function()
 			local persistence = require("phantom.persistence")
 			persistence.set_data_dir(user_config.data_dir)
@@ -306,16 +284,12 @@ function M.setup(opts)
 	end
 end
 
---- Get the current configuration.
----
----@return PhantomConfig config The current configuration
+---@return PhantomConfig
 function M.get_config()
 	return config.get()
 end
 
---- Check if setup has been called.
----
----@return boolean is_setup True if setup has been called, false otherwise
+---@return boolean
 function M.is_setup()
 	return config.is_setup()
 end

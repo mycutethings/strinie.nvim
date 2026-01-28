@@ -45,14 +45,12 @@ local _git_info_cache = nil
 ---@type number
 local _cache_time = 0
 ---@type number
-local CACHE_TTL = 5000 -- 5 seconds in milliseconds
+local CACHE_TTL = 5000
 
--- Track if we've already warned about git not being available
 ---@type boolean
 local _git_warning_shown = false
 
---- Gets the git root directory for the current working directory
----@return string|nil git_root The git repository root path, or nil if not in a git repo
+---@return string|nil
 local function get_git_root()
 	local result = vim.fn.systemlist("git rev-parse --show-toplevel")
 	local exit_code = vim.v.shell_error
@@ -61,8 +59,7 @@ local function get_git_root()
 		return result[1]
 	end
 
-	-- Exit code 128 typically means "not a git repository" - this is expected
-	-- Exit code 127 means "command not found" - git is not installed
+	-- exit 127 = git not installed (only warn once)
 	if exit_code == 127 and not _git_warning_shown then
 		_git_warning_shown = true
 		vim.notify(
@@ -74,8 +71,7 @@ local function get_git_root()
 	return nil
 end
 
---- Gets the current git branch name or commit hash for detached HEAD
----@return string|nil branch The current git branch name, short commit hash, or nil if not in a git repo
+---@return string|nil
 local function get_git_branch()
 	local result = vim.fn.systemlist("git branch --show-current")
 	local exit_code = vim.v.shell_error
@@ -89,7 +85,7 @@ local function get_git_branch()
 		return branch
 	end
 
-	-- Detached HEAD (e.g., tag checkout): use short commit hash as identifier
+	-- detached head (e.g. tag checkout) falls back to short commit hash
 	local hash_result = vim.fn.systemlist("git rev-parse --short HEAD")
 	if vim.v.shell_error == 0 and hash_result[1] and hash_result[1] ~= "" then
 		return hash_result[1]
@@ -98,9 +94,7 @@ local function get_git_branch()
 	return nil
 end
 
---- Set custom data directory
---- Expands ~ to home directory and ensures trailing slash
----@param dir string|nil Custom data directory path, or nil to reset to default
+---@param dir string|nil
 function M.set_data_dir(dir)
 	if dir == nil then
 		custom_data_dir = nil
@@ -116,8 +110,7 @@ function M.set_data_dir(dir)
 	custom_data_dir = expanded
 end
 
---- Ensures the phantom data directory exists
----@return string data_dir The phantom data directory path
+---@return string
 function M.ensure_data_dir()
 	local config = require("phantom.config")
 	local data_dir = custom_data_dir or config.DEFAULT_DATA_DIR
@@ -125,45 +118,33 @@ function M.ensure_data_dir()
 	return data_dir
 end
 
---- Get git repository information for the current working directory
---- Uses caching with 5-second TTL to avoid repeated system calls
---- @return { root: string|nil, branch: string|nil }
---- Returns a table with:
----   - root: absolute path to git repository root, or nil if not in a git repo
----   - branch: name of current branch, or nil if not in a git repo, detached HEAD, or no commits
+-- 5s cache to avoid repeated shell calls
+---@return { root: string|nil, branch: string|nil }
 function M.get_git_info()
-	local now = vim.uv.hrtime() / 1e6 -- Convert to milliseconds
+	local now = vim.uv.hrtime() / 1e6
 
-	-- Check if cache is valid
 	if _git_info_cache and (now - _cache_time) < CACHE_TTL then
 		return _git_info_cache
 	end
 
-	-- Cache miss or expired - fetch fresh data
 	local result = {
 		root = get_git_root(),
 		branch = get_git_branch(),
 	}
 
-	-- Update cache
 	_git_info_cache = result
 	_cache_time = now
 
 	return result
 end
 
---- Generates a storage path for the current git repository and branch
---- Uses a 12-character SHA256 hash of "repo_root|branch" for the filename
---- For detached HEAD states (e.g., tag checkouts), uses the short commit hash as identifier
---- Falls back to CWD and "__default__" branch when not in a git repository
---- When per_branch_bookmarks is false, only uses repo_root for the hash (bookmarks shared across branches)
----@return string path The full path to the storage file
+-- 12-char sha256 hash of "repo|branch" (or just repo if per_branch_bookmarks=false)
+---@return string
 function M.get_storage_path()
 	local config = require("phantom.config").get()
 	local data_dir = M.ensure_data_dir()
 	local repo_root = get_git_root() or vim.fn.getcwd()
 
-	-- Skip branch scoping if per_branch_bookmarks is disabled
 	if not config.per_branch_bookmarks then
 		local hash = vim.fn.sha256(repo_root):sub(1, 12)
 		return data_dir .. hash .. ".json"
@@ -176,41 +157,47 @@ function M.get_storage_path()
 	return data_dir .. hash .. ".json"
 end
 
---- Save bookmarks to JSON file
----@param bookmarks table Array of bookmark tables to save
----@param filepath? string Optional custom file path (defaults to git-based path)
----@return boolean success True if save was successful, false otherwise
+---@param bookmarks table
+---@param filepath? string
+---@return boolean
 function M.save_bookmarks(bookmarks, filepath)
-	-- Validate input
 	if type(bookmarks) ~= "table" then
 		vim.notify("phantom.nvim: save_bookmarks: bookmarks must be a table", vim.log.levels.ERROR)
 		return false
 	end
 
-	-- Get storage path
 	local storage_path = filepath or M.get_storage_path()
 	if not storage_path then
 		vim.notify("phantom.nvim: save_bookmarks: could not determine storage path", vim.log.levels.ERROR)
 		return false
 	end
 
-	-- Ensure storage directory exists
 	M.ensure_data_dir()
 
-	-- Create data structure with version
+	-- strip runtime-only fields before persisting
+	local clean_bookmarks = {}
+	for _, bm in ipairs(bookmarks) do
+		table.insert(clean_bookmarks, {
+			file = bm.file,
+			line = bm.line,
+			note = bm.note,
+			id = bm.id,
+			group = bm.group,
+			tags = bm.tags,
+		})
+	end
+
 	local data = {
 		version = 2,
-		bookmarks = bookmarks,
+		bookmarks = clean_bookmarks,
 	}
 
-	-- Encode to JSON
 	local ok, json_str = pcall(vim.json.encode, data)
 	if not ok then
 		vim.notify("phantom.nvim: save_bookmarks: JSON encoding failed: " .. tostring(json_str), vim.log.levels.ERROR)
 		return false
 	end
 
-	-- Write to file
 	local write_ok = pcall(vim.fn.writefile, { json_str }, storage_path)
 	if not write_ok then
 		vim.notify("phantom.nvim: save_bookmarks: failed to write file: " .. storage_path, vim.log.levels.ERROR)
@@ -220,84 +207,59 @@ function M.save_bookmarks(bookmarks, filepath)
 	return true
 end
 
---- Load bookmarks from JSON file
----@param filepath? string Optional custom file path (defaults to git-based path)
----@return table bookmarks Array of bookmarks, or empty table if file doesn't exist or on error
+---@param filepath? string
+---@return table
 function M.load_bookmarks(filepath)
-	-- Get storage path
 	local storage_path = filepath or M.get_storage_path()
 	if not storage_path then
 		vim.notify("phantom.nvim: load_bookmarks: could not determine storage path", vim.log.levels.WARN)
 		return {}
 	end
 
-	-- Check if file exists
 	if vim.fn.filereadable(storage_path) == 0 then
-		-- File doesn't exist, return empty table (not an error)
 		return {}
 	end
 
-	-- Read file
 	local ok, lines = pcall(vim.fn.readfile, storage_path)
 	if not ok then
 		vim.notify("phantom.nvim: load_bookmarks: failed to read file: " .. storage_path, vim.log.levels.ERROR)
 		return {}
 	end
 
-	-- Join lines into single string
 	local json_str = table.concat(lines, "\n")
 
-	-- Decode JSON
 	local decode_ok, data = pcall(vim.json.decode, json_str)
 	if not decode_ok then
 		vim.notify("phantom.nvim: load_bookmarks: JSON decoding failed: " .. tostring(data), vim.log.levels.ERROR)
 		return {}
 	end
 
-	-- Validate structure
 	if type(data) ~= "table" then
 		vim.notify("phantom.nvim: load_bookmarks: invalid data structure (not a table)", vim.log.levels.ERROR)
 		return {}
 	end
 
-	-- Validate version field
 	if not data.version then
 		vim.notify("phantom.nvim: load_bookmarks: missing version field", vim.log.levels.WARN)
 		return {}
 	end
 
-	-- Check version compatibility (supports v1 and v2)
 	if data.version ~= 1 and data.version ~= 2 then
 		vim.notify("phantom.nvim: load_bookmarks: unsupported version: " .. tostring(data.version), vim.log.levels.ERROR)
 		return {}
 	end
 
-	-- Validate bookmarks field
 	if type(data.bookmarks) ~= "table" then
 		vim.notify("phantom.nvim: load_bookmarks: invalid bookmarks field (not a table)", vim.log.levels.ERROR)
 		return {}
 	end
 
-	-- Migrate v1 bookmarks to v2 format (add nil group/tags fields)
-	-- This ensures consistent structure for store operations
-	if data.version == 1 then
-		for _, bookmark in ipairs(data.bookmarks) do
-			if bookmark.group == nil then
-				bookmark.group = nil -- explicit nil for clarity
-			end
-			if bookmark.tags == nil then
-				bookmark.tags = nil -- explicit nil for clarity
-			end
-		end
-	end
-
 	return data.bookmarks
 end
 
---- Generate a unique bookmark ID
---- @param file string Absolute path to the file
---- @param line number 1-based line number
---- @return string id A 16-character unique identifier
+---@param file string
+---@param line number
+---@return string
 local function generate_bookmark_id(file, line)
 	local timestamp = tostring(vim.uv.hrtime())
 	local id_key = file .. tostring(line) .. timestamp
@@ -309,12 +271,12 @@ end
 ---@field group? string Optional group name
 ---@field tags? string[] Optional tags
 
---- Create a new bookmark. Does NOT save it!
---- @param file string Absolute path to the file
---- @param line number 1-based line number
---- @param note_or_opts? string|CreateBookmarkOpts Optional annotation text or options table
---- @return Bookmark|nil bookmark A new bookmark table, or nil if validation fails
---- @return string|nil error_msg Error message if validation fails
+-- does not save to disk
+---@param file string
+---@param line number
+---@param note_or_opts? string|CreateBookmarkOpts
+---@return Bookmark|nil
+---@return string|nil error_msg
 function M.create_bookmark(file, line, note_or_opts)
 	-- Validate inputs
 	if type(file) ~= "string" or file == "" then
@@ -327,7 +289,7 @@ function M.create_bookmark(file, line, note_or_opts)
 		return nil, "line must be a positive number"
 	end
 
-	-- Handle backward-compatible signature: note can be string or opts table
+	-- backward compat: note_or_opts can be string or opts table
 	local note, group, tags
 	if type(note_or_opts) == "table" then
 		note = note_or_opts.note
@@ -367,20 +329,17 @@ function M.create_bookmark(file, line, note_or_opts)
 		id = generate_bookmark_id(file, line),
 		group = group,
 		tags = tags,
-		extmark_id = nil, -- Will be set by display layer
+		extmark_id = nil,
 	}
 end
 
---- Validate a bookmark structure
---- @param bookmark any The value to validate
---- @return boolean valid True if the bookmark structure is valid
+---@param bookmark any
+---@return boolean
 function M.is_valid_bookmark(bookmark)
-	-- Check that bookmark is a table
 	if type(bookmark) ~= "table" then
 		return false
 	end
 
-	-- required fields
 	if type(bookmark.file) ~= "string" or bookmark.file == "" then
 		return false
 	end
@@ -393,7 +352,6 @@ function M.is_valid_bookmark(bookmark)
 		return false
 	end
 
-	-- optional fields (nil | right type)
 	if bookmark.note ~= nil and type(bookmark.note) ~= "string" then
 		return false
 	end

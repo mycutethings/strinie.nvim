@@ -20,9 +20,8 @@ local M = {}
 ---@field append_annotations? boolean If true, append annotation text to each location (default: true)
 
 ---@private
---- Convert an absolute path to a relative path from the cwd
----@param absolute_path string The absolute file path
----@return string relative_path The path relative to cwd
+---@param absolute_path string
+---@return string
 local function to_relative_path(absolute_path)
 	local relative = vim.fn.fnamemodify(absolute_path, ":.")
 	-- If the path couldn't be made relative (e.g., different drive on Windows),
@@ -33,43 +32,25 @@ local function to_relative_path(absolute_path)
 	return relative
 end
 
---- Get bookmark locations formatted for sidekick.nvim.
----
---- Returns bookmarks in sidekick-compatible format:
---- `- @/{path} :L{line} - "{note}"`
----
----@param opts? SidekickOpts Options for filtering and formatting
----@return string # Formatted bookmark locations, one per line
----
----@usage >lua
----   -- Get all bookmarks
----   local sidekick = require('phantom.sidekick')
----   local locations = sidekick.get_locations()
----
----   -- Get only current buffer bookmarks
----   local current = sidekick.get_locations({ current_buffer = true })
----<
+-- returns `- @/{path} :L{line} - "{note}"` format
+---@param opts? SidekickOpts
+---@return string
 function M.get_locations(opts)
 	opts = opts or {}
 
-	-- Default append_annotations to true
 	local append_annotations = opts.append_annotations
 	if append_annotations == nil then
 		append_annotations = true
 	end
-
 	local current_buffer = opts.current_buffer or false
 
-	-- Get all bookmarks from the API
 	local api = require("phantom.api")
 	local bookmarks = api.get_bookmarks()
 
-	-- If no bookmarks, return empty string
 	if #bookmarks == 0 then
 		return ""
 	end
 
-	-- Filter to current buffer if requested
 	if current_buffer then
 		local current_file = vim.fn.fnamemodify(vim.api.nvim_buf_get_name(0), ":p")
 		local filtered = {}
@@ -81,12 +62,10 @@ function M.get_locations(opts)
 		bookmarks = filtered
 	end
 
-	-- If no bookmarks after filtering, return empty string
 	if #bookmarks == 0 then
 		return ""
 	end
 
-	-- Sort bookmarks by file path, then by line number
 	table.sort(bookmarks, function(a, b)
 		if a.file == b.file then
 			return a.line < b.line
@@ -94,13 +73,11 @@ function M.get_locations(opts)
 		return a.file < b.file
 	end)
 
-	-- Format each bookmark
 	local lines = {}
 	for _, bookmark in ipairs(bookmarks) do
 		local relative_path = to_relative_path(bookmark.file)
 		local line_str = string.format("- @/%s :L%d", relative_path, bookmark.line)
 
-		-- Append annotation if requested and exists
 		if append_annotations and bookmark.note and bookmark.note ~= "" then
 			line_str = line_str .. string.format(' - "%s"', bookmark.note)
 		end

@@ -67,9 +67,7 @@ local function ensure_persistence()
 	end
 end
 
---- Add a bookmark to the file-based index
---- Maintains sorted order by line number using binary search insertion
----@param bookmark Bookmark The bookmark to add to the index
+---@param bookmark Bookmark
 local function add_to_file_index(bookmark)
 	if not bookmarks_by_file[bookmark.file] then
 		bookmarks_by_file[bookmark.file] = {}
@@ -77,7 +75,7 @@ local function add_to_file_index(bookmark)
 
 	local file_bookmarks = bookmarks_by_file[bookmark.file]
 
-	-- Binary search to find insertion point
+	-- binary search for sorted insertion
 	local left, right = 1, #file_bookmarks
 	local insert_pos = #file_bookmarks + 1
 
@@ -94,8 +92,7 @@ local function add_to_file_index(bookmark)
 	table.insert(file_bookmarks, insert_pos, bookmark)
 end
 
---- Remove a bookmark from the file-based index
----@param bookmark Bookmark The bookmark to remove from the index
+---@param bookmark Bookmark
 local function remove_from_file_index(bookmark)
 	local file_bookmarks = bookmarks_by_file[bookmark.file]
 	if not file_bookmarks then
@@ -105,7 +102,6 @@ local function remove_from_file_index(bookmark)
 	for i, bm in ipairs(file_bookmarks) do
 		if bm.id == bookmark.id then
 			table.remove(file_bookmarks, i)
-			-- Clean up empty file entries
 			if #file_bookmarks == 0 then
 				bookmarks_by_file[bookmark.file] = nil
 			end
@@ -114,14 +110,12 @@ local function remove_from_file_index(bookmark)
 	end
 end
 
---- Clear all bookmarks for a specific file from the index
----@param filepath string The file path to clear from the index
+---@param filepath string
 local function clear_file_from_index(filepath)
 	bookmarks_by_file[filepath] = nil
 end
 
---- Add a bookmark to the group index
----@param bookmark Bookmark The bookmark to add
+---@param bookmark Bookmark
 local function add_to_group_index(bookmark)
 	local group = bookmark.group or "__default__"
 	if not bookmarks_by_group[group] then
@@ -130,8 +124,7 @@ local function add_to_group_index(bookmark)
 	table.insert(bookmarks_by_group[group], bookmark)
 end
 
---- Remove a bookmark from the group index
----@param bookmark Bookmark The bookmark to remove
+---@param bookmark Bookmark
 local function remove_from_group_index(bookmark)
 	local group = bookmark.group or "__default__"
 	local group_bookmarks = bookmarks_by_group[group]
@@ -150,8 +143,7 @@ local function remove_from_group_index(bookmark)
 	end
 end
 
---- Add a bookmark to the tag index
----@param bookmark Bookmark The bookmark to add
+---@param bookmark Bookmark
 local function add_to_tag_index(bookmark)
 	if not bookmark.tags then
 		return
@@ -164,8 +156,7 @@ local function add_to_tag_index(bookmark)
 	end
 end
 
---- Remove a bookmark from the tag index
----@param bookmark Bookmark The bookmark to remove
+---@param bookmark Bookmark
 local function remove_from_tag_index(bookmark)
 	if not bookmark.tags then
 		return
@@ -186,8 +177,6 @@ local function remove_from_tag_index(bookmark)
 	end
 end
 
---- Rebuild the entire file-based index from the bookmarks array
---- This is called after loading bookmarks from persistence
 local function rebuild_file_index()
 	bookmarks_by_file = {}
 
@@ -196,8 +185,6 @@ local function rebuild_file_index()
 	end
 end
 
---- Rebuild all indexes from the bookmarks array
---- This is called after loading bookmarks from persistence
 local function rebuild_all_indexes()
 	bookmarks_by_file = {}
 	bookmarks_by_group = {}
@@ -210,18 +197,15 @@ local function rebuild_all_indexes()
 	end
 end
 
---- Ensure bookmarks have been loaded
---- Triggers deferred loading if not already loaded
 local function ensure_loaded()
 	if not _loaded then
 		M.load()
 	end
 end
 
---- Find a bookmark by its ID
----@param bookmark_id string The unique ID of the bookmark to find
----@return Bookmark|nil bookmark The bookmark if found, nil otherwise
----@return number|nil index The index in the bookmarks array, nil if not found
+---@param bookmark_id string
+---@return Bookmark|nil
+---@return number|nil index
 function M.find_by_id(bookmark_id)
 	ensure_loaded()
 	for i, bm in ipairs(bookmarks) do
@@ -232,20 +216,17 @@ function M.find_by_id(bookmark_id)
 	return nil, nil
 end
 
---- Find a bookmark at a specific line in a file
----@param filepath string Normalized absolute file path
----@param line number 1-based line number
----@return Bookmark|nil bookmark The bookmark at the line, or nil if none exists
----@return number|nil index The index of the bookmark in the bookmarks table
+---@param filepath string
+---@param line number
+---@return Bookmark|nil
+---@return number|nil index
 function M.get_bookmark_at_line(filepath, line)
 	ensure_loaded()
 
-	-- If file has no name, can't have bookmarks
 	if filepath == "" then
 		return nil, nil
 	end
 
-	-- Search through all bookmarks for one at this file and line
 	for i, bookmark in ipairs(bookmarks) do
 		if bookmark.file == filepath and bookmark.line == line then
 			return bookmark, i
@@ -255,30 +236,22 @@ function M.get_bookmark_at_line(filepath, line)
 	return nil, nil
 end
 
---- Get sorted bookmarks for a specific file
---- O(1) lookup from file-based index (already sorted)
----@param filepath string The normalized file path
----@return Bookmark[] bookmarks Sorted array of bookmarks for the file
+-- o(1) lookup from file-based index (already sorted)
+---@param filepath string
+---@return Bookmark[]
 function M.get_sorted_bookmarks_for_file(filepath)
 	ensure_loaded()
 	return bookmarks_by_file[filepath] or {}
 end
 
---- Get all bookmarks as a deep copy.
----
---- Returns all bookmarks currently in memory. The returned table is a
---- deep copy, so modifications won't affect the internal state.
----
----@return Bookmark[] bookmarks Array of all bookmarks
+---@return Bookmark[]
 function M.get_bookmarks()
 	ensure_loaded()
 	return vim.deepcopy(bookmarks)
 end
 
---- Get bookmark locations as quickfix items.
----
----@param opts? QuickfixOpts Options for filtering and formatting
----@return QuickfixItem[] items Quickfix items
+---@param opts? QuickfixOpts
+---@return QuickfixItem[]
 function M.get_quickfix_items(opts)
 	ensure_loaded()
 
@@ -288,10 +261,9 @@ function M.get_quickfix_items(opts)
 	if append_annotations == nil then
 		append_annotations = true
 	end
-
 	local current_buffer = opts.current_buffer or false
 
-	-- Work on a copy to avoid mutating store order
+	-- copy to avoid mutating store order
 	local active_bookmarks = {}
 	for _, bookmark in ipairs(bookmarks) do
 		table.insert(active_bookmarks, bookmark)
@@ -341,30 +313,20 @@ function M.get_quickfix_items(opts)
 	return items
 end
 
---- Get raw reference to bookmarks array (for internal use only)
---- WARNING: Modifications to returned table affect internal state
----@return Bookmark[] bookmarks Direct reference to bookmarks array
+-- raw reference - modifications affect internal state
+---@return Bookmark[]
 function M.get_all_raw()
 	ensure_loaded()
 	return bookmarks
 end
 
---- Check if any bookmarks exist.
----
---- Returns true if there are any bookmarks in memory (after loading from disk).
----
----@return boolean has_bookmarks True if bookmarks exist, false otherwise
+---@return boolean
 function M.has_bookmarks()
 	ensure_loaded()
 	return #bookmarks > 0
 end
 
---- Load bookmarks from persistent storage.
----
---- This is called automatically when needed. You typically don't need
---- to call this manually unless you want to reload bookmarks from disk.
----
----@return boolean success True if load succeeded
+---@return boolean
 function M.load()
 	if _loaded then
 		return true
@@ -382,10 +344,6 @@ function M.load()
 	return true
 end
 
---- Reset state and reload bookmarks from persistent storage.
----
---- Clears all in-memory bookmarks and reloads from disk.
---- Used when changing data_dir to load from a new location.
 function M.reload()
 	bookmarks = {}
 	bookmarks_by_file = {}
@@ -395,12 +353,7 @@ function M.reload()
 	M.load()
 end
 
---- Save bookmarks to persistent storage.
----
---- Bookmarks are auto-saved on buffer hide and Neovim exit, but you can
---- call this manually to force a save.
----
----@return boolean success True if save succeeded
+---@return boolean
 function M.save()
 	ensure_persistence()
 	---@cast persistence -nil
@@ -408,8 +361,7 @@ function M.save()
 	return success
 end
 
---- Add a bookmark to the store
----@param bookmark Bookmark The bookmark to add
+---@param bookmark Bookmark
 function M.add_bookmark(bookmark)
 	ensure_loaded()
 	table.insert(bookmarks, bookmark)
@@ -418,9 +370,8 @@ function M.add_bookmark(bookmark)
 	add_to_tag_index(bookmark)
 end
 
---- Remove a bookmark from the store
----@param bookmark Bookmark The bookmark to remove
----@return boolean success True if bookmark was found and removed
+---@param bookmark Bookmark
+---@return boolean
 function M.remove_bookmark(bookmark)
 	ensure_loaded()
 	for i, bm in ipairs(bookmarks) do
@@ -435,9 +386,8 @@ function M.remove_bookmark(bookmark)
 	return false
 end
 
---- Remove a bookmark at a specific index
----@param index number The index to remove
----@return Bookmark|nil bookmark The removed bookmark, or nil if index invalid
+---@param index number
+---@return Bookmark|nil
 function M.remove_bookmark_at_index(index)
 	ensure_loaded()
 	if index < 1 or index > #bookmarks then
@@ -452,9 +402,8 @@ function M.remove_bookmark_at_index(index)
 	return bookmark
 end
 
---- Clear all bookmarks for a specific file
----@param filepath string The file path to clear
----@return Bookmark[] removed Array of removed bookmarks
+---@param filepath string
+---@return Bookmark[]
 function M.clear_file_bookmarks(filepath)
 	ensure_loaded()
 	local removed = {}
@@ -467,19 +416,17 @@ function M.clear_file_bookmarks(filepath)
 		end
 	end
 
-	-- Remove in reverse order to avoid index shifting
+	-- reverse order avoids index shifting
 	for i = #indices_to_remove, 1, -1 do
 		table.remove(bookmarks, indices_to_remove[i])
 	end
 
-	-- Clear from index
 	clear_file_from_index(filepath)
 
 	return removed
 end
 
---- Clear all bookmarks
----@return number count Number of bookmarks that were cleared
+---@return number
 function M.clear_all_bookmarks()
 	ensure_loaded()
 	local count = #bookmarks
@@ -490,10 +437,9 @@ function M.clear_all_bookmarks()
 	return count
 end
 
---- Get all bookmarks in a specific group
---- Pass nil to get bookmarks without a group (default group)
----@param group string|nil The group name, or nil for default group
----@return Bookmark[] bookmarks Deep copy of bookmarks in the group
+-- pass nil for default group (no group set)
+---@param group string|nil
+---@return Bookmark[]
 function M.get_bookmarks_by_group(group)
 	ensure_loaded()
 	local key = group or "__default__"
@@ -501,9 +447,8 @@ function M.get_bookmarks_by_group(group)
 	return vim.deepcopy(group_bookmarks)
 end
 
---- Get all bookmarks with a specific tag
----@param tag string The tag to search for
----@return Bookmark[] bookmarks Deep copy of bookmarks with the tag
+---@param tag string
+---@return Bookmark[]
 function M.get_bookmarks_by_tag(tag)
 	ensure_loaded()
 	if type(tag) ~= "string" or tag == "" then
@@ -513,9 +458,8 @@ function M.get_bookmarks_by_tag(tag)
 	return vim.deepcopy(tag_bookmarks)
 end
 
---- Get all groups currently in use
---- Returns groups in alphabetical order, excludes "__default__"
----@return string[] groups Array of group names
+-- returns groups alphabetically, excludes "__default__"
+---@return string[]
 function M.get_all_groups()
 	ensure_loaded()
 	local groups = {}
@@ -528,9 +472,7 @@ function M.get_all_groups()
 	return groups
 end
 
---- Get all tags currently in use
---- Returns tags in alphabetical order
----@return string[] tags Array of tag names
+---@return string[]
 function M.get_all_tags()
 	ensure_loaded()
 	local tags = {}
@@ -541,16 +483,13 @@ function M.get_all_tags()
 	return tags
 end
 
---- Reset internal state for testing purposes only
---- WARNING: This will clear ALL bookmarks from memory without persisting
---- Only use in test environments
 ---@private
 function M._reset_for_testing()
 	bookmarks = {}
 	bookmarks_by_file = {}
 	bookmarks_by_group = {}
 	bookmarks_by_tag = {}
-	_loaded = true -- Prevent auto-loading from disk
+	_loaded = true -- prevent auto-loading from disk
 end
 
 return M

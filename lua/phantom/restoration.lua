@@ -30,11 +30,9 @@ local function ensure_modules()
 	end
 end
 
---- Restore visual elements (extmarks, signs, annotations) for a bookmark in a loaded buffer
---- This is called when loading bookmarks to recreate visual state
----@param bufnr number Buffer number
----@param bookmark Bookmark The bookmark to restore
----@param annotations_visible boolean Whether annotations should be displayed
+---@param bufnr number
+---@param bookmark Bookmark
+---@param annotations_visible boolean
 local function restore_bookmark_display(bufnr, bookmark, annotations_visible)
 	ensure_modules()
 	---@cast display -nil
@@ -43,7 +41,7 @@ local function restore_bookmark_display(bufnr, bookmark, annotations_visible)
 		return
 	end
 
-	-- Clean up old extmark if it exists to prevent orphaning
+	-- cleanup old extmarks to prevent orphans
 	if bookmark.extmark_id then
 		display.delete_bookmark_mark(bufnr, bookmark.extmark_id)
 		display.unplace_sign(bufnr, bookmark.extmark_id)
@@ -54,32 +52,24 @@ local function restore_bookmark_display(bufnr, bookmark, annotations_visible)
 		display.hide_annotation(bufnr, bookmark.annotation_extmark_id)
 	end
 
-	-- Create extmark for line tracking
 	local extmark_id = display.set_bookmark_mark(bufnr, bookmark)
 	if not extmark_id then
 		return
 	end
 
 	bookmark.extmark_id = extmark_id
-
-	-- Place sign
 	display.place_sign(bufnr, bookmark.line, extmark_id)
 
-	-- Show annotation if it exists and global visibility is enabled
 	if bookmark.note and annotations_visible then
 		local annotation_extmark_id = display.show_annotation(bufnr, bookmark.line, bookmark.note)
 		bookmark.annotation_extmark_id = annotation_extmark_id
 	end
 end
 
---- Restore bookmark visuals for a specific buffer.
----
---- This is called automatically when buffers are opened. You typically
---- don't need to call this manually.
----
----@param bufnr number Buffer number to restore bookmarks for
----@param annotations_visible boolean Whether annotations should be displayed
----@return boolean success True if restoration succeeded or was skipped
+-- called automatically when buffers are opened
+---@param bufnr number
+---@param annotations_visible boolean
+---@return boolean
 function M.restore_buffer_bookmarks(bufnr, annotations_visible)
 	ensure_modules()
 	---@cast store -nil
@@ -87,24 +77,25 @@ function M.restore_buffer_bookmarks(bufnr, annotations_visible)
 
 	require("phantom")._ensure_initialized()
 
+	-- ensure buffer is actually loaded with content
+	if not vim.api.nvim_buf_is_loaded(bufnr) then
+		return true
+	end
+
 	local valid, _ = utils.validate_buffer_for_bookmarks(bufnr)
 	if not valid then
 		return true
 	end
 
-	-- Guard against race condition: check if buffer already restored
+	-- guard against concurrent restoration attempts
 	if restored_buffers[bufnr] then
 		return true
 	end
 
-	-- Mark buffer as restored before doing work to prevent concurrent restoration
-	restored_buffers[bufnr] = true
-
-	-- Additional safety check: verify no extmarks exist (shouldn't happen with guard above)
+	-- check if visuals already exist (don't double-restore)
 	local extmarks = vim.api.nvim_buf_get_extmarks(bufnr, display.get_namespace(), 0, -1, { limit = 1 })
-
-	-- already restored
 	if #extmarks > 0 then
+		restored_buffers[bufnr] = true
 		return true
 	end
 
@@ -122,21 +113,18 @@ function M.restore_buffer_bookmarks(bufnr, annotations_visible)
 		end
 	end
 
-	-- early return for no bookmarks
 	if #buffer_bookmarks == 0 then
 		return true
 	end
 
-	-- Restore visual elements for each bookmark
 	local success = true
 	for _, bookmark in ipairs(buffer_bookmarks) do
-		-- Use pcall to handle race conditions where buffer becomes invalid
 		local ok, err = pcall(restore_bookmark_display, bufnr, bookmark, annotations_visible)
 		if ok then
 			goto continue
 		end
 
-		-- Log at DEBUG level - this is expected in race conditions
+		-- debug level since race conditions are expected
 		vim.notify(
 			string.format("phantom.nvim: Failed to restore bookmark in %s: %s", bookmark.file, tostring(err)),
 			vim.log.levels.DEBUG
@@ -146,18 +134,16 @@ function M.restore_buffer_bookmarks(bufnr, annotations_visible)
 		::continue::
 	end
 
+	restored_buffers[bufnr] = true
 	return success
 end
 
---- Clean up restoration tracking for a deleted buffer
---- This prevents memory leaks in the restored_buffers table
----@param bufnr number Buffer number that was deleted
+---@param bufnr number
 function M.cleanup_buffer_tracking(bufnr)
 	restored_buffers[bufnr] = nil
 end
 
---- Reset all restoration tracking
---- Used when changing data_dir to allow buffers to be re-restored
+-- used when changing data_dir to allow buffers to be re-restored
 function M.reset_tracking()
 	restored_buffers = {}
 end

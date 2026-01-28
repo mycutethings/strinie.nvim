@@ -52,13 +52,11 @@ M.DEFAULT = {
 }
 --minidoc_afterlines_end
 
--- User configuration (merged with defaults after setup)
 ---@type PhantomConfig|nil
 local user_config = nil
 
 ---@private
---- Merge user options with defaults and store
----@param opts? PhantomConfig Optional user configuration
+---@param opts? PhantomConfig
 function M.setup(opts)
 	opts = opts or {}
 	local base = user_config or M.DEFAULT
@@ -66,9 +64,7 @@ function M.setup(opts)
 end
 
 ---@private
---- Get the current configuration
---- Returns user config if setup was called, otherwise returns defaults
----@return PhantomConfig config The current configuration
+---@return PhantomConfig
 function M.get()
 	if not user_config then
 		return vim.deepcopy(M.DEFAULT)
@@ -77,8 +73,7 @@ function M.get()
 end
 
 ---@private
---- Check if setup has been called
----@return boolean True if setup has been called
+---@return boolean
 function M.is_setup()
 	return user_config ~= nil
 end

@@ -8,10 +8,8 @@
 ---@diagnostic disable-next-line: missing-fields
 local M = {}
 
---- Normalize a file path to absolute form
---- Ensures consistent path representation for comparisons
----@param path string The file path to normalize
----@return string normalized_path The absolute file path
+---@param path string
+---@return string
 function M.normalize_filepath(path)
 	if path == "" then
 		return ""
@@ -19,11 +17,9 @@ function M.normalize_filepath(path)
 	return vim.fn.resolve(vim.fn.fnamemodify(path, ":p"))
 end
 
---- Validate that a buffer can have bookmarks
---- Checks for empty filepath, special buffers, buffer types, and modifiable status
----@param bufnr number Buffer number to validate
----@return boolean valid True if buffer can have bookmarks
----@return string|nil error_msg Error message if validation fails
+---@param bufnr number
+---@return boolean
+---@return string|nil error_msg
 function M.validate_buffer_for_bookmarks(bufnr)
 	-- Check if buffer exists and is valid
 	if not vim.api.nvim_buf_is_valid(bufnr) then
@@ -57,11 +53,9 @@ function M.validate_buffer_for_bookmarks(bufnr)
 	return true, nil
 end
 
---- Ensure a buffer exists and is loaded for a file path
---- Creates the buffer if it doesn't exist and loads it
----@param filepath string The file path to get/create a buffer for
----@return number|nil bufnr The buffer number, or nil if failed
----@return string|nil error_msg Error message if validation fails
+---@param filepath string
+---@return number|nil
+---@return string|nil error_msg
 function M.ensure_buffer_for_file(filepath)
 	local bufnr = vim.fn.bufnr(filepath)
 	if bufnr == -1 then

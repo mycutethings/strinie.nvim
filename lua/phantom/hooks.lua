@@ -61,20 +61,9 @@ local M = {}
 ---@type table<string, function[]>
 local registry = {}
 
---- Register a callback for a bookmark lifecycle event.
----
---- Callbacks receive a context table with event-specific data.
---- Callbacks are wrapped in pcall - errors won't break core functionality.
----
----@param event string Event name: "bookmark_created", "bookmark_deleted", "bookmark_updated", "navigation"
----@param fn function Callback function receiving context table
----
----@usage >lua
----   local hooks = require("phantom.hooks")
----   hooks.register("bookmark_created", function(ctx)
----     print("Bookmark at " .. ctx.file .. ":" .. ctx.line)
----   end)
---- <
+-- callbacks wrapped in pcall, errors won't break core functionality
+---@param event string
+---@param fn function
 function M.register(event, fn)
 	if type(fn) ~= "function" then
 		vim.notify("phantom.hooks: register requires a function", vim.log.levels.ERROR)
@@ -84,17 +73,9 @@ function M.register(event, fn)
 	table.insert(registry[event], fn)
 end
 
---- Unregister a previously registered callback.
----
----@param event string Event name
----@param fn function The exact function reference that was registered
----@return boolean success True if the callback was found and removed
----
----@usage >lua
----   local my_callback = function(ctx) ... end
----   hooks.register("bookmark_created", my_callback)
----   hooks.unregister("bookmark_created", my_callback)
---- <
+---@param event string
+---@param fn function
+---@return boolean
 function M.unregister(event, fn)
 	if not registry[event] then
 		return false
@@ -108,14 +89,8 @@ function M.unregister(event, fn)
 	return false
 end
 
---- Emit an event to all registered callbacks.
----
---- This is called internally by phantom.nvim at lifecycle points.
---- User callbacks are wrapped in pcall to prevent errors from
---- breaking core functionality.
----
----@param event string Event name
----@param ctx table Context data passed to callbacks
+---@param event string
+---@param ctx table
 function M.emit(event, ctx)
 	if not registry[event] then
 		return
@@ -128,7 +103,6 @@ function M.emit(event, ctx)
 	end
 end
 
---- Reset hook registry for testing purposes only
 ---@private
 function M._reset_for_testing()
 	registry = {}

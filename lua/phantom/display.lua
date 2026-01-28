@@ -17,41 +17,31 @@
 ---@diagnostic disable-next-line: missing-fields
 local M = {}
 
--- Lazy namespace creation (create on first use, not at module load)
 ---@type number|nil
 local _namespace = nil
 
--- Track if highlight groups have been defined
 ---@type boolean
 local _highlights_defined = false
 
---- Check if a buffer number is valid
----@param bufnr any The value to check
----@return boolean is_valid True if bufnr is a valid buffer number
+---@param bufnr any
+---@return boolean
 local function is_valid_buffer(bufnr)
 	return type(bufnr) == "number" and vim.api.nvim_buf_is_valid(bufnr)
 end
 
---- Define custom highlight groups for phantom
---- Creates PhantomAnnotation highlight group with sensible defaults
---- Users can override this by defining the highlight group themselves
 local function ensure_highlights_defined()
 	if _highlights_defined then
 		return
 	end
 	_highlights_defined = true
 
-	-- Only set if not already defined by user
-	-- Link to DiagnosticVirtualTextHint which typically has a subtle background
-	-- and is semantically appropriate for hint/annotation text
 	local existing = vim.api.nvim_get_hl(0, { name = "PhantomAnnotation" })
 	if vim.tbl_isempty(existing) then
 		vim.api.nvim_set_hl(0, "PhantomAnnotation", { link = "DiagnosticVirtualTextHint" })
 	end
 end
 
---- Get or create the namespace for phantom extmarks
----@return number namespace The namespace ID
+---@return number
 function M.get_namespace()
 	if not _namespace then
 		_namespace = vim.api.nvim_create_namespace("phantom")
@@ -61,12 +51,9 @@ end
 
 local config = require("phantom.config")
 
--- Track if signs have been defined
 ---@type boolean
 local _signs_defined = false
 
---- Ensure signs are defined (lazy definition)
---- Only defines signs once when first needed
 local function ensure_signs_defined()
 	if _signs_defined then
 		return
@@ -81,11 +68,7 @@ local function ensure_signs_defined()
 	})
 end
 
---- Setup bookmark signs with vim.fn.sign_define()
---- Creates a "PhantomBookmark" sign that can be reused for all bookmarks
---- Lightweight - stores config via config module, doesn't define signs yet
----@param opts? PhantomConfig Optional configuration table
----@return nil
+---@param opts? PhantomConfig
 function M.setup_signs(opts)
 	-- Config is already set up by init.lua, this is just for compatibility
 	-- The config module handles merging with defaults
@@ -95,23 +78,20 @@ function M.setup_signs(opts)
 	-- Don't call sign_define here - it will be called lazily when first needed
 end
 
---- Get the current display configuration
----@return PhantomConfig config The current display configuration
+---@return PhantomConfig
 function M.get_config()
 	return config.get()
 end
 
---- Check if config has been initialized
----@return boolean initialized True if setup has been called
+---@return boolean
 function M.is_initialized()
 	return config.is_setup()
 end
 
---- Show annotation as virtual text at the end of a line
----@param bufnr number Buffer number
----@param line number 1-based line number
----@param note string The annotation text to display
----@return number|nil extmark_id The ID of the created extmark, or nil if validation fails
+---@param bufnr number
+---@param line number
+---@param note string
+---@return number|nil
 function M.show_annotation(bufnr, line, note)
 	ensure_highlights_defined()
 
@@ -130,7 +110,6 @@ function M.show_annotation(bufnr, line, note)
 	end
 
 	local cfg = config.get()
-	-- some guards
 	local hl_group = cfg.virt_text_hl or "PhantomAnnotation"
 	local prefix = cfg.annotation_prefix or "  "
 	local virt_text_pos = cfg.virt_text_pos or "eol"
@@ -144,10 +123,9 @@ function M.show_annotation(bufnr, line, note)
 	return extmark_id
 end
 
---- Hide annotation by removing the extmark
----@param bufnr number Buffer number
----@param extmark_id number The extmark ID to remove
----@return boolean success True if hiding was successful, false otherwise
+---@param bufnr number
+---@param extmark_id number
+---@return boolean
 function M.hide_annotation(bufnr, extmark_id)
 	if not is_valid_buffer(bufnr) then
 		return false
@@ -158,12 +136,10 @@ function M.hide_annotation(bufnr, extmark_id)
 	return ok
 end
 
---- Set a bookmark extmark for line tracking
---- Creates an extmark at the bookmark's line that will automatically move with text edits
---- This extmark is separate from the annotation extmark and is used purely for line tracking
----@param bufnr number Buffer number where the bookmark is located
----@param bookmark Bookmark The bookmark data structure
----@return number|nil extmark_id The created extmark ID, or nil if creation failed
+-- extmark for line tracking - moves with edits, separate from annotation extmark
+---@param bufnr number
+---@param bookmark Bookmark
+---@return number|nil
 function M.set_bookmark_mark(bufnr, bookmark)
 	-- Validate inputs
 	if not is_valid_buffer(bufnr) then
@@ -176,10 +152,7 @@ function M.set_bookmark_mark(bufnr, bookmark)
 		return nil
 	end
 
-	-- Convert from 1-based to 0-based indexing for nvim_buf_set_extmark
 	local line = bookmark.line - 1
-
-	-- Check if line is within buffer bounds
 	local line_count = vim.api.nvim_buf_line_count(bufnr)
 	if line < 0 or line >= line_count then
 		vim.notify(
@@ -193,12 +166,9 @@ function M.set_bookmark_mark(bufnr, bookmark)
 		return nil
 	end
 
-	-- Create extmark with right_gravity=false so it stays at the beginning of the line
-	-- even when text is inserted at the start of the line
+	-- right_gravity=false keeps mark at line start when text inserted there
 	local ok, extmark_id = pcall(vim.api.nvim_buf_set_extmark, bufnr, M.get_namespace(), line, 0, {
-		-- Track line movements automatically
 		right_gravity = false,
-		-- This extmark is invisible - it's only for tracking the line position
 	})
 
 	if not ok then
@@ -212,12 +182,10 @@ function M.set_bookmark_mark(bufnr, bookmark)
 	return extmark_id
 end
 
---- Get the current line number for an extmark
---- Queries the extmark position to find where it has moved to
---- This allows bookmarks to stay synced with the buffer as text is edited
----@param bufnr number Buffer number where the extmark is located
----@param extmark_id number The extmark ID to query
----@return number|nil line The current 1-based line number, or nil if extmark not found
+-- returns current line - extmark may have moved with edits
+---@param bufnr number
+---@param extmark_id number
+---@return number|nil
 function M.get_extmark_line(bufnr, extmark_id)
 	-- Validate inputs
 	if not is_valid_buffer(bufnr) then
@@ -230,16 +198,13 @@ function M.get_extmark_line(bufnr, extmark_id)
 		return nil
 	end
 
-	-- Query extmark position
 	local ok, pos = pcall(vim.api.nvim_buf_get_extmark_by_id, bufnr, M.get_namespace(), extmark_id, {})
 
 	if not ok then
-		-- Extmark not found or other error
 		return nil
 	end
 
-	-- pos is a tuple {row, col} where row is 0-indexed
-	-- Convert to 1-based line number
+	-- nvim returns {row, col} with 0-indexed row
 	if type(pos) == "table" and type(pos[1]) == "number" then
 		return pos[1] + 1
 	end
@@ -247,11 +212,9 @@ function M.get_extmark_line(bufnr, extmark_id)
 	return nil
 end
 
---- Delete a bookmark extmark
---- Removes the extmark from the buffer when a bookmark is deleted
----@param bufnr number Buffer number where the extmark is located
----@param extmark_id number The extmark ID to delete
----@return boolean success True if deletion was successful, false otherwise
+---@param bufnr number
+---@param extmark_id number
+---@return boolean
 function M.delete_bookmark_mark(bufnr, extmark_id)
 	-- Validate inputs
 	if not is_valid_buffer(bufnr) then
@@ -264,7 +227,6 @@ function M.delete_bookmark_mark(bufnr, extmark_id)
 		return false
 	end
 
-	-- Delete the extmark
 	local ok = pcall(vim.api.nvim_buf_del_extmark, bufnr, M.get_namespace(), extmark_id)
 
 	if not ok then
@@ -278,10 +240,8 @@ function M.delete_bookmark_mark(bufnr, extmark_id)
 	return true
 end
 
---- Clear all bookmark extmarks from a buffer
---- Useful when reloading bookmarks or clearing all bookmarks
----@param bufnr number Buffer number to clear extmarks from
----@return boolean success True if clearing was successful, false otherwise
+---@param bufnr number
+---@return boolean
 function M.clear_buffer_marks(bufnr)
 	-- Validate input
 	if not is_valid_buffer(bufnr) then
@@ -289,7 +249,6 @@ function M.clear_buffer_marks(bufnr)
 		return false
 	end
 
-	-- Clear all extmarks in the namespace for this buffer
 	local ok = pcall(vim.api.nvim_buf_clear_namespace, bufnr, M.get_namespace(), 0, -1)
 
 	if not ok then
@@ -300,21 +259,18 @@ function M.clear_buffer_marks(bufnr)
 	return true
 end
 
--- Sign group name for organizing phantom signs
 local SIGN_GROUP = "phantom_signs"
 
---- Place a sign at a specific line in a buffer
----@param bufnr number Buffer number
----@param line number 1-based line number
----@param sign_id number Unique sign ID
+---@param bufnr number
+---@param line number
+---@param sign_id number
 function M.place_sign(bufnr, line, sign_id)
 	ensure_signs_defined()
 	vim.fn.sign_place(sign_id, SIGN_GROUP, "PhantomBookmark", bufnr, { lnum = line, priority = 10 })
 end
 
---- Remove a sign from a buffer
----@param bufnr number Buffer number
----@param sign_id number Sign ID to remove
+---@param bufnr number
+---@param sign_id number
 function M.unplace_sign(bufnr, sign_id)
 	vim.fn.sign_unplace(SIGN_GROUP, {
 		buffer = bufnr,
@@ -322,9 +278,8 @@ function M.unplace_sign(bufnr, sign_id)
 	})
 end
 
---- Clear all phantom signs from a buffer
----@param bufnr number Buffer number to clear signs from
----@return boolean success True if clearing was successful
+---@param bufnr number
+---@return boolean
 function M.clear_buffer_signs(bufnr)
 	if not is_valid_buffer(bufnr) then
 		return false

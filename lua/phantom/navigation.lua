@@ -30,7 +30,7 @@ end
 
 ---@private
 ---@param direction "next"|"prev"
----@return boolean success True if jumped to a bookmark
+---@return boolean
 local function navigate_bookmark(direction)
 	ensure_modules()
 	---@cast store -nil
@@ -54,7 +54,6 @@ local function navigate_bookmark(direction)
 		return false
 	end
 
-	-- closure to keep things tidy
 	---@param bookmark Bookmark The bookmark to jump to
 	local function jump_to(bookmark)
 		vim.cmd("normal! m'")
@@ -76,7 +75,6 @@ local function navigate_bookmark(direction)
 
 	local is_next = direction == "next"
 
-	-- find neighbor, or wrap around
 	if is_next then
 		for _, bookmark in ipairs(file_bookmarks) do
 			if bookmark.line > current_line then
@@ -98,28 +96,20 @@ local function navigate_bookmark(direction)
 	return true
 end
 
---- Jump to the next bookmark in the current buffer.
----
---- Wraps around to the first bookmark if at the end.
----
----@return boolean success True if jumped to a bookmark
+---@return boolean
 function M.next()
 	return navigate_bookmark("next")
 end
 
---- Jump to the previous bookmark in the current buffer.
----
---- Wraps around to the last bookmark if at the beginning.
----
----@return boolean success True if jumped to a bookmark
+---@return boolean
 function M.prev()
 	return navigate_bookmark("prev")
 end
 
 ---@private
 ---@param direction "next"|"prev"
----@param group string|nil Group to filter by (nil for default group)
----@return boolean success True if jumped to a bookmark
+---@param group string|nil
+---@return boolean
 local function navigate_in_group(direction, group)
 	ensure_modules()
 	---@cast store -nil
@@ -131,7 +121,6 @@ local function navigate_in_group(direction, group)
 	local current_line = cursor[1]
 	local current_col = cursor[2]
 
-	-- get all bookmarks in the group
 	local group_bookmarks = store.get_bookmarks_by_group(group)
 	if #group_bookmarks == 0 then
 		local name = group or "default"
@@ -139,7 +128,7 @@ local function navigate_in_group(direction, group)
 		return false
 	end
 
-	-- sort by file then line for consistent navigation
+	-- sorted by file then line for deterministic navigation order
 	table.sort(group_bookmarks, function(a, b)
 		if a.file == b.file then
 			return a.line < b.line
@@ -147,7 +136,6 @@ local function navigate_in_group(direction, group)
 		return a.file < b.file
 	end)
 
-	-- find current position in the sorted list
 	local current_idx = nil
 	for i, bm in ipairs(group_bookmarks) do
 		local bm_file = utils.normalize_filepath(bm.file)
@@ -157,11 +145,9 @@ local function navigate_in_group(direction, group)
 		end
 	end
 
-	-- closure to jump to bookmark
 	---@param bookmark Bookmark
 	local function jump_to(bookmark)
 		local bookmark_file = utils.normalize_filepath(bookmark.file)
-		-- if different file, open it first
 		if bookmark_file ~= filepath then
 			local target_bufnr = vim.fn.bufnr(bookmark_file)
 			if target_bufnr ~= -1 and vim.api.nvim_buf_is_loaded(target_bufnr) then
@@ -194,7 +180,7 @@ local function navigate_in_group(direction, group)
 	local is_next = direction == "next"
 
 	if current_idx then
-		-- we're on a bookmark in this group, navigate relative to it
+		-- on a group bookmark, navigate relative to it
 		if is_next then
 			local next_idx = current_idx + 1
 			if next_idx > #group_bookmarks then
@@ -211,7 +197,6 @@ local function navigate_in_group(direction, group)
 	else
 		-- not on a group bookmark, find nearest in direction
 		if is_next then
-			-- find first bookmark after current position (same file first, then other files)
 			for _, bm in ipairs(group_bookmarks) do
 				local bm_file = utils.normalize_filepath(bm.file)
 				if bm_file == filepath and bm.line > current_line then
@@ -219,10 +204,8 @@ local function navigate_in_group(direction, group)
 					return true
 				end
 			end
-			-- wrap to first bookmark in group
 			jump_to(group_bookmarks[1])
 		else
-			-- find last bookmark before current position
 			for i = #group_bookmarks, 1, -1 do
 				local bm = group_bookmarks[i]
 				local bm_file = utils.normalize_filepath(bm.file)
@@ -231,7 +214,6 @@ local function navigate_in_group(direction, group)
 					return true
 				end
 			end
-			-- wrap to last bookmark in group
 			jump_to(group_bookmarks[#group_bookmarks])
 		end
 	end
@@ -239,24 +221,16 @@ local function navigate_in_group(direction, group)
 	return true
 end
 
---- Jump to the next bookmark in a specific group.
----
---- Navigates across files within the group. Wraps around at the end.
---- Pass nil to navigate within the default group (bookmarks without a group).
----
----@param group string|nil The group to navigate within
----@return boolean success True if jumped to a bookmark
+-- navigates across files, wraps around, nil for default group
+---@param group string|nil
+---@return boolean
 function M.next_in_group(group)
 	return navigate_in_group("next", group)
 end
 
---- Jump to the previous bookmark in a specific group.
----
---- Navigates across files within the group. Wraps around at the beginning.
---- Pass nil to navigate within the default group (bookmarks without a group).
----
----@param group string|nil The group to navigate within
----@return boolean success True if jumped to a bookmark
+-- navigates across files, wraps around, nil for default group
+---@param group string|nil
+---@return boolean
 function M.prev_in_group(group)
 	return navigate_in_group("prev", group)
 end

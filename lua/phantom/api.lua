@@ -76,11 +76,9 @@ local sidekick = nil
 ---@type HooksModule|nil
 local hooks = nil
 
---- Wrap a function with xpcall for exception safety
---- Catches unhandled exceptions and converts them to vim.notify errors
----@param fn function The function to wrap
----@param default_return any Value to return on exception (usually false or nil)
----@return function wrapped The wrapped function
+---@param fn function
+---@param default_return any
+---@return function
 local function wrap_safe(fn, default_return)
 	return function(...)
 		local args = { ... }
@@ -120,74 +118,57 @@ local function ensure_modules()
 	end
 end
 
---- Clean up all visual elements for a bookmark
---- Removes extmarks, signs, and annotations from the buffer
----@param bufnr number Buffer number
----@param bookmark Bookmark The bookmark whose visuals should be cleaned up
+---@param bufnr number
+---@param bookmark Bookmark
 local function cleanup_bookmark_visuals(bufnr, bookmark)
 	ensure_modules()
 	---@cast display -nil
 
-	-- Delete annotation extmark if it exists
 	if bookmark.annotation_extmark_id then
 		display.hide_annotation(bufnr, bookmark.annotation_extmark_id)
 	end
 
 	if bookmark.extmark_id then
-		-- Delete the extmark
 		display.delete_bookmark_mark(bufnr, bookmark.extmark_id)
-
-		-- Unplace the sign
 		display.unplace_sign(bufnr, bookmark.extmark_id)
 	end
 end
 
---- Create a bookmark with visual elements and persist it
---- This is a helper function to avoid code duplication between toggle_annotation() and annotate()
----@param bufnr number Buffer number
----@param filepath string Normalized absolute file path
----@param line number 1-based line number
----@param note string|nil Optional annotation text
----@return boolean success True if bookmark was created and persisted successfully
+---@param bufnr number
+---@param filepath string
+---@param line number
+---@param note string|nil
+---@return boolean
 local function create_and_persist_bookmark(bufnr, filepath, line, note)
 	ensure_modules()
 	---@cast store -nil
 	---@cast display -nil
 	---@cast persistence -nil
 
-	-- Create bookmark with unique ID
 	local new_bookmark, err = persistence.create_bookmark(filepath, line, note)
 	if not new_bookmark then
 		vim.notify("phantom.nvim: Failed to create bookmark: " .. (err or "unknown error"), vim.log.levels.ERROR)
 		return false
 	end
 
-	-- Set extmark for line tracking
 	local extmark_id = display.set_bookmark_mark(bufnr, new_bookmark)
 	if not extmark_id then
 		vim.notify("phantom.nvim: Failed to create extmark", vim.log.levels.ERROR)
 		return false
 	end
 
-	-- Store extmark_id in bookmark
 	new_bookmark.extmark_id = extmark_id
 
-	-- Show annotation as virtual text if note exists
 	if note then
 		local annotation_extmark_id = display.show_annotation(bufnr, line, note)
 		new_bookmark.annotation_extmark_id = annotation_extmark_id
 	end
 
-	-- Place sign (using extmark_id as sign_id)
 	display.place_sign(bufnr, line, extmark_id)
-
-	-- Add to store
 	store.add_bookmark(new_bookmark)
 
-	-- Save to persistence
 	local save_ok = store.save()
 	if not save_ok then
-		-- Rollback: remove from store and clean up all visual elements
 		store.remove_bookmark(new_bookmark)
 
 		if new_bookmark.annotation_extmark_id then
@@ -210,12 +191,11 @@ local function create_and_persist_bookmark(bufnr, filepath, line, note)
 	return true
 end
 
---- Update an existing bookmark's annotation
----@param bufnr number Buffer number
----@param line number 1-based line number
----@param bookmark Bookmark The bookmark to update
----@param new_note string The new annotation text
----@return boolean success True if bookmark was updated and persisted successfully
+---@param bufnr number
+---@param line number
+---@param bookmark Bookmark
+---@param new_note string
+---@return boolean
 local function update_bookmark_annotation(bufnr, line, bookmark, new_note)
 	ensure_modules()
 	---@cast store -nil
@@ -224,20 +204,16 @@ local function update_bookmark_annotation(bufnr, line, bookmark, new_note)
 	local old_note = bookmark.note
 	local old_annotation_extmark_id = bookmark.annotation_extmark_id
 
-	-- Hide old annotation if it exists
 	if old_annotation_extmark_id then
 		display.hide_annotation(bufnr, old_annotation_extmark_id)
 	end
 
-	-- Show new annotation and update bookmark
 	local new_extmark_id = display.show_annotation(bufnr, line, new_note)
 	bookmark.note = new_note
 	bookmark.annotation_extmark_id = new_extmark_id
 
-	-- Save to persistence
 	local save_ok = store.save()
 	if not save_ok then
-		-- Rollback
 		bookmark.note = old_note
 		bookmark.annotation_extmark_id = old_annotation_extmark_id
 		if new_extmark_id then
@@ -263,17 +239,7 @@ local function update_bookmark_annotation(bufnr, line, bookmark, new_note)
 	return true
 end
 
---- Toggle annotation visibility at the current cursor position.
----
---- If a bookmark exists at the current line and has an annotation,
---- this will show/hide the annotation virtual text. If no annotation
---- exists, does nothing.
----
----@return boolean success True if toggled successfully
----
----@usage >lua
----   require('phantom.api').toggle_annotation()
---- <
+---@return boolean
 function M.toggle_annotation()
 	ensure_modules()
 	---@cast store -nil
@@ -306,12 +272,11 @@ function M.toggle_annotation()
 		return false
 	end
 
-	-- if no note exists do nothing, keep sign col
+	-- no note = nothing to toggle, leave sign alone
 	if not existing_bookmark.note then
 		return true
 	end
 
-	-- toggle visibility
 	if existing_bookmark.annotation_extmark_id then
 		display.hide_annotation(bufnr, existing_bookmark.annotation_extmark_id)
 		existing_bookmark.annotation_extmark_id = nil
@@ -323,17 +288,8 @@ function M.toggle_annotation()
 	return true
 end
 
---- Toggle visibility of ALL annotations across ALL bookmarks.
----
---- This is useful for temporarily hiding all annotations to reduce
---- visual noise, then showing them again.
----
----@return boolean visible The new visibility state (true = visible, false = hidden)
----
----@usage >lua
----   local visible = require('phantom.api').toggle_all_lines()
----   print(visible and "Annotations shown" or "Annotations hidden")
---- <
+-- returns new visibility state
+---@return boolean
 function M.toggle_all_lines()
 	ensure_modules()
 	---@cast store -nil
@@ -352,32 +308,27 @@ function M.toggle_all_lines()
 			goto continue
 		end
 
-		-- get line from extmark, persistence can become ood
+		-- extmark position is authoritative, persisted line may be stale
 		local current_line = nil
 		if bookmark.extmark_id then
 			current_line = display.get_extmark_line(bufnr, bookmark.extmark_id)
 		end
-		if not current_line then -- fallback
+		if not current_line then
 			current_line = bookmark.line
 		end
 
-		-- if line is gone, move on
 		local line_count = vim.api.nvim_buf_line_count(bufnr)
 		if current_line < 1 or current_line > line_count then
 			goto continue
 		end
 
-		-- actual toggling logic
 		if _annotations_visible then
-			-- Only update annotation if it doesn't exist or is at wrong position
 			local needs_update = true
 			if bookmark.annotation_extmark_id then
 				local annotation_line = display.get_extmark_line(bufnr, bookmark.annotation_extmark_id)
-				-- If annotation is already at the correct position, no update needed
 				if annotation_line == current_line then
 					needs_update = false
 				else
-					-- Position changed, hide old annotation
 					display.hide_annotation(bufnr, bookmark.annotation_extmark_id)
 				end
 			end
@@ -401,23 +352,12 @@ function M.toggle_all_lines()
 	return _annotations_visible
 end
 
---- Check if annotations are globally visible.
----
----@return boolean visible True if annotations should be displayed
+---@return boolean
 function M.are_annotations_visible()
 	return _annotations_visible
 end
 
---- Delete the bookmark at the current cursor position.
----
---- Removes the bookmark from persistence and cleans up all visual elements
---- (sign, extmarks, annotations).
----
----@return boolean success True if bookmark was deleted
----
----@usage >lua
----   require('phantom.api').delete()
---- <
+---@return boolean
 function M.delete()
 	ensure_modules()
 	---@cast store -nil
@@ -433,10 +373,9 @@ function M.delete()
 	end
 
 	local cursor = vim.api.nvim_win_get_cursor(0)
-	local line = cursor[1] -- 1-based line number
+	local line = cursor[1]
 	local filepath = utils.normalize_filepath(vim.api.nvim_buf_get_name(bufnr))
 
-	-- Check if a bookmark exists at this line
 	local existing_bookmark, _ = store.get_bookmark_at_line(filepath, line)
 	if not existing_bookmark then
 		vim.notify("phantom.nvim: No bookmark on this line", vim.log.levels.INFO)
@@ -446,7 +385,6 @@ function M.delete()
 	cleanup_bookmark_visuals(bufnr, existing_bookmark)
 	store.remove_bookmark(existing_bookmark)
 
-	-- Save to persistence
 	local save_ok = store.save()
 	if not save_ok then
 		vim.notify("phantom.nvim: Failed to save bookmarks after removal", vim.log.levels.ERROR)
@@ -465,39 +403,22 @@ function M.delete()
 	return true
 end
 
---- Add or edit an annotation for a bookmark.
----
---- If a bookmark exists at the current line, updates its annotation.
---- If no bookmark exists, creates a new bookmark with the annotation.
---- Empty input cancels the operation.
----
----@param text? string Optional annotation text. If provided, skips the input prompt.
----@return boolean success True if annotation was created/updated
----
----@usage >lua
----   -- Prompt user for annotation
----   require('phantom.api').annotate()
----
----   -- Set annotation programmatically
----   require('phantom.api').annotate("TODO: Fix this bug")
---- <
+-- creates bookmark if needed, updates if exists, empty input cancels
+---@param text? string
+---@return boolean
 function M.annotate(text)
 	ensure_modules()
 	---@cast store -nil
 
-	-- Ensure display layer is initialized
 	require("phantom")._ensure_initialized()
 
-	-- Set up autosave autocmds after first bookmark is created
 	if not _autosave_setup then
 		require("phantom").setup_autocmds()
 		_autosave_setup = true
 	end
 
-	-- Get current buffer and cursor position
 	local bufnr = vim.api.nvim_get_current_buf()
 
-	-- Validate buffer can have bookmarks
 	local valid, error_msg = utils.validate_buffer_for_bookmarks(bufnr)
 	if not valid then
 		vim.notify("phantom.nvim: " .. error_msg, vim.log.levels.WARN)
@@ -505,13 +426,12 @@ function M.annotate(text)
 	end
 
 	local cursor = vim.api.nvim_win_get_cursor(0)
-	local line = cursor[1] -- 1-based line number
+	local line = cursor[1]
 
 	local filepath = utils.normalize_filepath(vim.api.nvim_buf_get_name(bufnr))
 
 	local existing_bookmark, _ = store.get_bookmark_at_line(filepath, line)
 
-	-- use param if programmatic call, otherwise prompt user
 	local annotation = text
 	if not annotation then
 		local default_text = existing_bookmark and existing_bookmark.note or ""
@@ -521,7 +441,6 @@ function M.annotate(text)
 		})
 	end
 
-	-- no input is a cancel
 	if annotation == "" then
 		return false
 	end
@@ -541,13 +460,7 @@ function M.annotate(text)
 	return success
 end
 
---- Clear all bookmarks in the current file.
----
----@return boolean success True if cleared successfully
----
----@usage >lua
----   require('phantom.api').clear()
---- <
+---@return boolean
 function M.clear()
 	ensure_modules()
 	---@cast store -nil
@@ -559,7 +472,6 @@ function M.clear()
 		return false
 	end
 
-	-- Get bookmarks before clearing for visual cleanup
 	local bookmarks = store.get_all_raw()
 	local file_bookmarks = {}
 	for _, bookmark in ipairs(bookmarks) do
@@ -568,7 +480,6 @@ function M.clear()
 		end
 	end
 
-	-- early return for no bookmarks
 	if #file_bookmarks == 0 then
 		vim.notify("phantom.nvim: No bookmarks to clear in current file", vim.log.levels.INFO)
 		return true
@@ -580,7 +491,6 @@ function M.clear()
 		cleanup_bookmark_visuals(bufnr, bookmark)
 	end
 
-	-- Clear from store
 	store.clear_file_bookmarks(current_file)
 
 	local save_ok = store.save()
@@ -604,15 +514,8 @@ function M.clear()
 	end
 end
 
---- Clear all bookmarks in the project/branch.
----
---- Shows a confirmation prompt before clearing.
----
----@return boolean success True if cleared successfully
----
----@usage >lua
----   require('phantom.api').clear_all()
---- <
+-- shows confirmation prompt
+---@return boolean
 function M.clear_all()
 	ensure_modules()
 	---@cast store -nil
@@ -624,13 +527,12 @@ function M.clear_all()
 
 	local choice = vim.fn.confirm("Clear all bookmarks in the CWD?", "&Yes\n&No", 2)
 
-	-- no = 2, cancelled = 0
+	-- confirm returns 2 for no, 0 for cancelled
 	if choice ~= 1 then
 		vim.notify("phantom.nvim: Clear all cancelled", vim.log.levels.INFO)
 		return false
 	end
 
-	-- Group bookmarks by file to find corresponding buffers
 	local bookmarks = store.get_all_raw()
 	--- @type table<string, Bookmark[]>
 	local grouped_bookmarks = {}
@@ -641,7 +543,6 @@ function M.clear_all()
 		table.insert(grouped_bookmarks[bookmark.file], bookmark)
 	end
 
-	-- iterate over file -> bookmarks map
 	for file_path, file_bookmarks in pairs(grouped_bookmarks) do
 		local bufnr = vim.fn.bufnr(file_path)
 		if bufnr == -1 or not vim.api.nvim_buf_is_valid(bufnr) then
@@ -655,13 +556,9 @@ function M.clear_all()
 		::continue::
 	end
 
-	-- Get count before clearing
 	local count = #bookmarks
-
-	-- Clear all from store
 	store.clear_all_bookmarks()
 
-	-- Save empty bookmark list to persistence
 	local save_ok = store.save()
 
 	if save_ok then
@@ -685,20 +582,8 @@ function M.clear_all()
 	end
 end
 
---- Delete a bookmark by its unique ID.
----
---- This is useful for programmatic deletion without needing to navigate
---- to the bookmark (e.g., from the picker).
----
----@param bookmark_id string The unique ID of the bookmark to delete
----@return boolean success True if the bookmark was deleted
----
----@usage >lua
----   local bookmarks = require('phantom.api').get_bookmarks()
----   if #bookmarks > 0 then
----     require('phantom.api').delete_by_id(bookmarks[1].id)
----   end
---- <
+---@param bookmark_id string
+---@return boolean
 function M.delete_by_id(bookmark_id)
 	ensure_modules()
 	---@cast store -nil
@@ -735,10 +620,8 @@ function M.delete_by_id(bookmark_id)
 	return true
 end
 
---- Populate the quickfix list with phantom bookmarks.
----
----@param opts? QuickfixOpts Options for filtering and formatting
----@return boolean success True if the quickfix list was updated
+---@param opts? QuickfixOpts
+---@return boolean
 function M.to_quickfix(opts)
 	ensure_modules()
 	---@cast store -nil
@@ -761,20 +644,9 @@ function M.to_quickfix(opts)
 	return true
 end
 
---- Yank bookmark locations to the system clipboard.
----
---- Copies all bookmarks formatted for sidekick.nvim to the unnamedplus register.
---- Useful for users who want to share bookmark locations without sidekick.nvim.
----
----@param opts? SidekickOpts Options for filtering and formatting
----@return boolean success True if yank was successful
----
----@usage >lua
----   require('phantom.api').yank_locations()
----
----   -- Yank only current buffer bookmarks
----   require('phantom.api').yank_locations({ current_buffer = true })
---- <
+-- copies sidekick-formatted locations to unnamedplus register
+---@param opts? SidekickOpts
+---@return boolean
 function M.yank_locations(opts)
 	ensure_modules()
 	opts = opts or {}
@@ -795,140 +667,67 @@ function M.yank_locations(opts)
 	return true
 end
 
---- Get all bookmarks as a deep copy.
----
---- Returns all bookmarks currently in memory. The returned table is a
---- deep copy, so modifications won't affect the internal state.
----
----@return Bookmark[] bookmarks Array of all bookmarks
----
----@usage >lua
----   local bookmarks = require('phantom.api').get_bookmarks()
----   for _, bookmark in ipairs(bookmarks) do
----     print(string.format("%s:%d - %s",
----       bookmark.file, bookmark.line, bookmark.note or ""))
----   end
---- <
+---@return Bookmark[]
 function M.get_bookmarks()
 	ensure_modules()
 	---@cast store -nil
 	return store.get_bookmarks()
 end
 
---- Check if any bookmarks exist.
----
---- Returns true if there are any bookmarks in memory (after loading from disk).
---- This is more reliable than checking package.loaded state.
----
----@return boolean has_bookmarks True if bookmarks exist, false otherwise
----
----@usage >lua
----   if require('phantom.api').has_bookmarks() then
----     print("Bookmarks found!")
----   end
---- <
+---@return boolean
 function M.has_bookmarks()
 	ensure_modules()
 	---@cast store -nil
 	return store.has_bookmarks()
 end
 
---- Load bookmarks from persistent storage. (Disk)
----
---- This is called automatically when needed. You typically don't need
---- to call this manually unless you want to reload bookmarks from disk.
----
----@return boolean success True if load succeeded
+---@return boolean
 function M.load()
 	ensure_modules()
 	---@cast store -nil
 	return store.load()
 end
 
---- Save bookmarks to persistent storage.
----
---- Bookmarks are auto-saved on buffer hide and Neovim exit, but you can
---- call this manually to force a save.
----
----@return boolean success True if save succeeded
----
----@usage >lua
----   require('phantom.api').save()
---- <
+---@return boolean
 function M.save()
 	ensure_modules()
 	---@cast store -nil
 	return store.save()
 end
 
---- Jump to the next bookmark in the current buffer.
----
---- Wraps around to the first bookmark if at the end.
----
----@return boolean success True if jumped to a bookmark
----
----@usage >lua
----   require('phantom.api').next()
---- <
+---@return boolean
 function M.next()
 	ensure_modules()
 	---@cast navigation -nil
 	return navigation.next()
 end
 
---- Jump to the previous bookmark in the current buffer.
----
---- Wraps around to the last bookmark if at the beginning.
----
----@return boolean success True if jumped to a bookmark
----
----@usage >lua
----   require('phantom.api').prev()
---- <
+---@return boolean
 function M.prev()
 	ensure_modules()
 	---@cast navigation -nil
 	return navigation.prev()
 end
 
---- Restore bookmark visuals for a specific buffer.
----
---- This is called automatically when buffers are opened. You typically
---- don't need to call this manually.
----
----@param bufnr number Buffer number to restore bookmarks for
----@return boolean success True if restoration succeeded or was skipped
+-- called automatically when buffers are opened
+---@param bufnr number
+---@return boolean
 function M.restore_buffer_bookmarks(bufnr)
 	ensure_modules()
 	---@cast restoration -nil
 	return restoration.restore_buffer_bookmarks(bufnr, _annotations_visible)
 end
 
---- Clean up restoration tracking for a deleted buffer
---- This prevents memory leaks in the restored_buffers table
----@param bufnr number Buffer number that was deleted
+---@param bufnr number
 function M.cleanup_buffer_tracking(bufnr)
 	ensure_modules()
 	---@cast restoration -nil
 	restoration.cleanup_buffer_tracking(bufnr)
 end
 
---- Change the data directory and reload all bookmarks.
----
---- Saves current bookmarks to the old data_dir, clears all visual elements,
---- then loads bookmarks from the new location and restores visuals.
---- This is useful for autocommands that need to switch bookmark contexts.
----
----@param new_dir string|nil The new data directory path, or nil to reset to default
----@return boolean success True if the change was successful
----
----@usage >lua
----   -- Switch to a project-specific bookmark directory
----   require('phantom.api').change_data_dir('/path/to/project/.bookmarks/')
----
----   -- Reset to default data directory
----   require('phantom.api').change_data_dir(nil)
---- <
+-- saves to old dir, clears visuals, loads from new location
+---@param new_dir string|nil
+---@return boolean
 function M.change_data_dir(new_dir)
 	ensure_modules()
 	---@cast store -nil
@@ -965,17 +764,9 @@ function M.change_data_dir(new_dir)
 	return true
 end
 
---- Set or change the group for the bookmark at the current cursor position.
----
---- Pass nil to remove the bookmark from its current group (move to default).
----
----@param group_name string|nil The group name to assign, or nil to clear
----@return boolean success True if group was set
----
----@usage >lua
----   require('phantom.api').set_group("bugs")
----   require('phantom.api').set_group(nil)  -- remove from group
---- <
+-- pass nil to remove from group (move to default)
+---@param group_name string|nil
+---@return boolean
 function M.set_group(group_name)
 	ensure_modules()
 	---@cast store -nil
@@ -994,7 +785,7 @@ function M.set_group(group_name)
 	local old_group = bookmark.group
 	bookmark.group = group_name
 
-	-- rebuild indexes after group change
+	-- must rebuild indexes when group changes
 	store.remove_bookmark(bookmark)
 	store.add_bookmark(bookmark)
 
@@ -1020,33 +811,16 @@ function M.set_group(group_name)
 	return true
 end
 
---- Get all groups currently in use.
----
----@return string[] groups Array of group names (alphabetically sorted)
----
----@usage >lua
----   local groups = require('phantom.api').get_groups()
----   for _, group in ipairs(groups) do
----     print(group)
----   end
---- <
+---@return string[]
 function M.get_groups()
 	ensure_modules()
 	---@cast store -nil
 	return store.get_all_groups()
 end
 
---- Clear all bookmarks in a specific group.
----
---- Pass nil to clear bookmarks without a group (default group).
----
----@param group_name string|nil The group to clear
----@return boolean success True if cleared successfully
----
----@usage >lua
----   require('phantom.api').clear_group("bugs")
----   require('phantom.api').clear_group(nil)  -- clear default group
---- <
+-- pass nil to clear default group
+---@param group_name string|nil
+---@return boolean
 function M.clear_group(group_name)
 	ensure_modules()
 	---@cast store -nil
@@ -1089,14 +863,8 @@ function M.clear_group(group_name)
 	return true
 end
 
---- Add a tag to the bookmark at the current cursor position.
----
----@param tag string The tag to add
----@return boolean success True if tag was added
----
----@usage >lua
----   require('phantom.api').add_tag("urgent")
---- <
+---@param tag string
+---@return boolean
 function M.add_tag(tag)
 	ensure_modules()
 	---@cast store -nil
@@ -1117,7 +885,6 @@ function M.add_tag(tag)
 		return false
 	end
 
-	-- check if tag already exists
 	if bookmark.tags then
 		for _, existing in ipairs(bookmark.tags) do
 			if existing == tag then
@@ -1129,7 +896,7 @@ function M.add_tag(tag)
 
 	local old_tags = bookmark.tags and vim.deepcopy(bookmark.tags) or nil
 
-	-- rebuild indexes after tag change
+	-- must rebuild indexes when tags change
 	store.remove_bookmark(bookmark)
 	bookmark.tags = bookmark.tags or {}
 	table.insert(bookmark.tags, tag)
@@ -1156,14 +923,8 @@ function M.add_tag(tag)
 	return true
 end
 
---- Remove a tag from the bookmark at the current cursor position.
----
----@param tag string The tag to remove
----@return boolean success True if tag was removed
----
----@usage >lua
----   require('phantom.api').remove_tag("urgent")
---- <
+---@param tag string
+---@return boolean
 function M.remove_tag(tag)
 	ensure_modules()
 	---@cast store -nil
@@ -1189,7 +950,6 @@ function M.remove_tag(tag)
 		return true
 	end
 
-	-- find and remove the tag
 	local found_idx = nil
 	for i, existing in ipairs(bookmark.tags) do
 		if existing == tag then
@@ -1205,7 +965,7 @@ function M.remove_tag(tag)
 
 	local old_tags = vim.deepcopy(bookmark.tags)
 
-	-- rebuild indexes after tag change
+	-- must rebuild indexes when tags change
 	store.remove_bookmark(bookmark)
 	table.remove(bookmark.tags, found_idx)
 	if #bookmark.tags == 0 then
@@ -1234,78 +994,39 @@ function M.remove_tag(tag)
 	return true
 end
 
---- Get all tags currently in use.
----
----@return string[] tags Array of tag names (alphabetically sorted)
----
----@usage >lua
----   local tags = require('phantom.api').get_tags()
----   for _, tag in ipairs(tags) do
----     print(tag)
----   end
---- <
+---@return string[]
 function M.get_tags()
 	ensure_modules()
 	---@cast store -nil
 	return store.get_all_tags()
 end
 
---- Get all bookmarks with a specific tag.
----
----@param tag string The tag to filter by
----@return Bookmark[] bookmarks Array of bookmarks with the tag
----
----@usage >lua
----   local urgent = require('phantom.api').get_bookmarks_by_tag("urgent")
----   for _, bookmark in ipairs(urgent) do
----     print(bookmark.file .. ":" .. bookmark.line)
----   end
---- <
+---@param tag string
+---@return Bookmark[]
 function M.get_bookmarks_by_tag(tag)
 	ensure_modules()
 	---@cast store -nil
 	return store.get_bookmarks_by_tag(tag)
 end
 
---- Jump to the next bookmark in a specific group.
----
---- Navigates across files within the group. Wraps around at the end.
---- Pass nil to navigate within the default group (bookmarks without a group).
----
----@param group string|nil The group to navigate within
----@return boolean success True if jumped to a bookmark
----
----@usage >lua
----   require('phantom.api').next_in_group("bugs")
----   require('phantom.api').next_in_group(nil)  -- default group
---- <
+-- navigates across files, wraps around, nil for default group
+---@param group string|nil
+---@return boolean
 function M.next_in_group(group)
 	ensure_modules()
 	---@cast navigation -nil
 	return navigation.next_in_group(group)
 end
 
---- Jump to the previous bookmark in a specific group.
----
---- Navigates across files within the group. Wraps around at the beginning.
---- Pass nil to navigate within the default group (bookmarks without a group).
----
----@param group string|nil The group to navigate within
----@return boolean success True if jumped to a bookmark
----
----@usage >lua
----   require('phantom.api').prev_in_group("bugs")
----   require('phantom.api').prev_in_group(nil)  -- default group
---- <
+-- navigates across files, wraps around, nil for default group
+---@param group string|nil
+---@return boolean
 function M.prev_in_group(group)
 	ensure_modules()
 	---@cast navigation -nil
 	return navigation.prev_in_group(group)
 end
 
---- Reset internal state for testing purposes only
---- WARNING: This will clear ALL bookmarks from memory without persisting
---- Only use in test environments
 ---@private
 function M._reset_for_testing()
 	ensure_modules()
@@ -1315,7 +1036,7 @@ function M._reset_for_testing()
 	_annotations_visible = true
 end
 
--- wrap public API functions with exception safety
+-- exception-safe wrappers for public api
 M.toggle_annotation = wrap_safe(M.toggle_annotation, false)
 M.toggle_all_lines = wrap_safe(M.toggle_all_lines, false)
 M.delete = wrap_safe(M.delete, false)
