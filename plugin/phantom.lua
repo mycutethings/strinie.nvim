@@ -91,12 +91,23 @@ vim.api.nvim_create_user_command("PhantomPickerTag", function(opts)
 	require("phantom.picker").show_tag(opts.args)
 end, { desc = "List bookmarks with tag", nargs = 1 })
 
--- Deferred restoration setup. Dashboard plugins seemingly block this
-vim.api.nvim_create_autocmd("UIEnter", {
-	once = true,
-	callback = function()
-		vim.schedule(function()
-			require("phantom")._setup_restoration_autocmd()
-		end)
-	end,
-})
+-- lazy-loaded after startup: UIEnter already fired, set up immediately
+-- normal startup: defer to avoid dashboard plugin conflicts
+if vim.v.vim_did_enter == 1 then
+	vim.schedule(function()
+		local phantom = require("phantom")
+		phantom._setup_restoration_autocmd()
+		phantom.setup_autocmds()
+	end)
+else
+	vim.api.nvim_create_autocmd("UIEnter", {
+		once = true,
+		callback = function()
+			vim.schedule(function()
+				local phantom = require("phantom")
+				phantom._setup_restoration_autocmd()
+				phantom.setup_autocmds()
+			end)
+		end,
+	})
+end

@@ -148,4 +148,58 @@ function M.reset_tracking()
 	restored_buffers = {}
 end
 
+-- diagnostic function to debug restoration issues
+function M._debug_buffer(bufnr)
+	ensure_modules()
+	---@cast store -nil
+	---@cast display -nil
+
+	bufnr = bufnr or vim.api.nvim_get_current_buf()
+	local lines = {}
+
+	table.insert(lines, "=== phantom restoration debug ===")
+	table.insert(lines, "bufnr: " .. bufnr)
+	table.insert(lines, "buf_is_valid: " .. tostring(vim.api.nvim_buf_is_valid(bufnr)))
+	table.insert(lines, "buf_is_loaded: " .. tostring(vim.api.nvim_buf_is_loaded(bufnr)))
+	table.insert(lines, "buf_name: " .. vim.api.nvim_buf_get_name(bufnr))
+
+	local filepath = utils.normalize_filepath(vim.api.nvim_buf_get_name(bufnr))
+	table.insert(lines, "normalized_path: " .. filepath)
+	table.insert(lines, "restored_buffers[" .. bufnr .. "]: " .. tostring(restored_buffers[bufnr]))
+
+	local valid, err = utils.validate_buffer_for_bookmarks(bufnr)
+	table.insert(lines, "valid_for_bookmarks: " .. tostring(valid) .. (err and (" (" .. err .. ")") or ""))
+
+	local extmarks = vim.api.nvim_buf_get_extmarks(bufnr, display.get_namespace(), 0, -1, {})
+	table.insert(lines, "extmarks_count: " .. #extmarks)
+
+	local all_bookmarks = store.get_all_raw()
+	table.insert(lines, "total_bookmarks: " .. #all_bookmarks)
+
+	local matched = 0
+	for _, bm in ipairs(all_bookmarks) do
+		if bm.file == filepath then
+			matched = matched + 1
+			table.insert(lines, string.format(
+				"  match: line=%d note=%s extmark_id=%s ann_extmark_id=%s",
+				bm.line, tostring(bm.note), tostring(bm.extmark_id), tostring(bm.annotation_extmark_id)
+			))
+		end
+	end
+	table.insert(lines, "matched_bookmarks: " .. matched)
+
+	if matched == 0 and #all_bookmarks > 0 then
+		table.insert(lines, "stored bookmark paths:")
+		local seen = {}
+		for _, bm in ipairs(all_bookmarks) do
+			if not seen[bm.file] then
+				seen[bm.file] = true
+				table.insert(lines, "  " .. bm.file)
+			end
+		end
+	end
+
+	vim.notify(table.concat(lines, "\n"), vim.log.levels.INFO)
+end
+
 return M

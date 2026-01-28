@@ -439,6 +439,7 @@ function M.annotate(text)
 			prompt = " Annotation: ",
 			default = default_text,
 		})
+		vim.api.nvim_echo({ { "" } }, false, {})
 	end
 
 	if annotation == "" then
