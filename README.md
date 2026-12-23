@@ -1,18 +1,6 @@
 # phantom.nvim
 
-```
-      .,ad88888ba,.
-     .,ad8888888888888a,
-    d8P"""98888P"""98888b,
-    9b    d8888,    `9888B
-  ,d88aaa8888888b,,,d888P'
- d8888888888888888888888b
-d888888P""98888888888888P
-88888P'    9888888888888
-`98P'       9888888888P'
-             `"9888P"'
-                `"'
-```
+This is a fork of phantom.nvim, which itself is a fork of [haunt.nvim](https://github.com/TheNoeTrevino/haunt.nvim)
 
 Virtual text annotations for Neovim. Add personal notes to your code without modifying files.
 
